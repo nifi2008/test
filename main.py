@@ -19,15 +19,15 @@ ADMIN_IDS = {int(x) for x in os.getenv("ADMIN_IDS", "").replace(" ", "").split("
 DB_PATH = os.getenv("DB_PATH", "shop.sqlite3")
 # Set these to Telegram custom_emoji_id values to show Premium icons on buttons.
 CUSTOM_EMOJI = {
-    "shop": os.getenv("EMOJI_SHOP", "").strip() or None,
-    "orders": os.getenv("EMOJI_ORDERS", "").strip() or None,
-    "admin": os.getenv("EMOJI_ADMIN", "").strip() or None,
-    "payments": os.getenv("EMOJI_PAYMENTS", "").strip() or None,
-    "back": os.getenv("EMOJI_BACK", "").strip() or None,
-    "buy": os.getenv("EMOJI_BUY", "").strip() or None,
-    "approve": os.getenv("EMOJI_APPROVE", "").strip() or None,
-    "reject": os.getenv("EMOJI_REJECT", "").strip() or None,
-    "add": os.getenv("EMOJI_ADD", "").strip() or None,
+    "shop": "5285005808038355971",       # 🛒
+    "orders": "5285325972080468270",     # 📑
+    "admin": "5285201826050778764",      # 👮
+    "payments": "5285035052470673977",   # 💰
+    "back": "5285355126318472423",       # ⬅️
+    "buy": "5285350066846999373",        # 🎁
+    "approve": "5285165215749544596",    # ✅
+    "reject": "5285081090225117788",     # ❌
+    "add": "5285105296660798108",        # ➕
 }
 logging.basicConfig(level=logging.INFO)
 log = logging.getLogger("test-shop")
