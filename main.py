@@ -214,8 +214,8 @@ async def submitted(call: CallbackQuery):
     for aid in ADMIN_IDS:
         try:
             b = InlineKeyboardBuilder()
-            b.button(text="Approve", callback_data=f"approve:{oid}")
-            b.button(text="Reject", callback_data=f"reject:{oid}")
+            add_button(b, "Approve", f"approve:{oid}", "success", "approve")
+            add_button(b, "Reject", f"reject:{oid}", "danger", "reject")
             await bot.send_message(aid, f"<b>Order #{oid} submitted</b>\nUser: {call.from_user.id}\n"
                 f"Product: {order['product_name']}\nAmount: {money(order['price'])}\nMethod: {order['currency']}",
                 reply_markup=b.as_markup())
