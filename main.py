@@ -437,7 +437,9 @@ async def submit_order(call, oid):
             return await call.answer("Order not found.", show_alert=True)
         if order["status"] != "pending":
             return await call.answer("This order was already submitted.", show_alert=True)
-        c.execute("UPDATE orders SET status='review' WHERE id=?", (oid,))
+        changed = c.execute("UPDATE orders SET status='review' WHERE id=? AND status='pending'", (oid,))
+        if changed.rowcount != 1:
+            return await call.answer("This order was already submitted.", show_alert=True)
     await notify_admins(order, oid, call.from_user.id)
     await call.answer("Sent to admin for review.")
     await edit_or_answer(call, f"Order #{oid} has been submitted for admin review.", back_kb())
@@ -472,7 +474,7 @@ async def my_orders(call):
         body = "You don't have any orders yet."
     else:
         body = "<b>YOUR ORDERS</b>\n" + "\n".join(
-            f"#{o['id']} · {esc(o['product_name'])} · {money(o['price'])} · {o['currency']} · <b>{o['status'].upper()}</b>" for o in rows)
+            f"#{o['id']} · {esc(o['product_name'])} × {o['quantity'] if 'quantity' in o.keys() else 1} · {money(o['price'])} · {o['currency']} · <b>{o['status'].upper()}</b>" for o in rows)
     await edit_or_answer(call, body, back_kb())
     await call.answer()
 
@@ -696,7 +698,7 @@ async def adm_orders(call):
     body = "<b>RECENT ORDERS</b>\n" if rows else "<b>No orders yet.</b>"
     b = InlineKeyboardBuilder()
     for o in rows:
-        body += f"\n#{o['id']} · {esc(o['product_name'])} · {money(o['price'])} · {o['currency']} · {o['status']}"
+        body += f"\n#{o['id']} · {esc(o['product_name'])} × {o['quantity'] if 'quantity' in o.keys() else 1} · {money(o['price'])} · {o['currency']} · {o['status']}"
         if o["status"] in ("pending", "review"):
             add_button(b, f"Approve #{o['id']}", f"approve:{o['id']}", "success", "approve")
             add_button(b, f"Reject #{o['id']}", f"reject:{o['id']}", "danger", "reject")
@@ -712,9 +714,14 @@ async def set_order_status(call, status):
     oid = int(call.data.split(":")[1])
     with db() as c:
         order = c.execute("SELECT * FROM orders WHERE id=?", (oid,)).fetchone()
-        if not order or order["status"] in ("approved", "rejected"):
-            return await call.answer("Order already processed or not found.", show_alert=True)
-        c.execute("UPDATE orders SET status=? WHERE id=?", (status, oid))
+        if not order:
+            return await call.answer("Order not found.", show_alert=True)
+        changed = c.execute(
+            "UPDATE orders SET status=? WHERE id=? AND status IN ('pending','review')",
+            (status, oid)
+        )
+        if changed.rowcount != 1:
+            return await call.answer("Order already processed.", show_alert=True)
     try:
         await bot.send_message(order["user_id"], f"Your order #{oid} was <b>{status.upper()}</b>.")
     except Exception:
