@@ -637,15 +637,19 @@ async def product_price(message, state):
         return await message.answer("Invalid price. Send a positive number such as 7.50:")
     await state.update_data(price=str(price.quantize(Decimal("0.01"))))
     await state.set_state(ProductForm.image)
-    await message.answer("Send a direct image URL, or /skip to use no image:")
+    await message.answer("Upload the product photo, send a direct image URL, or /skip to use no image:")
 
 
 @dp.message(ProductForm.image)
 async def product_image(message, state):
     data = await state.get_data()
-    image_url = "" if message.text.strip() == "/skip" else message.text.strip()
-    if image_url and not image_url.startswith(("https://", "http://")):
-        return await message.answer("Please send a valid http(s) image URL, or /skip:")
+    if message.photo:
+        image_url = message.photo[-1].file_id
+    else:
+        raw = (message.text or "").strip()
+        image_url = "" if raw == "/skip" else raw
+        if image_url and not image_url.startswith(("https://", "http://")):
+            return await message.answer("Upload a photo, send a direct http(s) image URL, or /skip:")
     with db() as c:
         c.execute("INSERT INTO products(name,description,price,image_url) VALUES(?,?,?,?)",
                   (data["name"], data["description"], data["price"], image_url))
