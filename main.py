@@ -14,6 +14,7 @@ from aiogram.fsm.context import FSMContext
 from aiogram.fsm.state import State, StatesGroup
 from aiogram.types import Message, CallbackQuery
 from aiogram.utils.keyboard import InlineKeyboardBuilder
+from shop_extensions import init_extensions, promo_for_user, consume_promo, track_referral, referral_count, register_extensions
 
 TOKEN = os.getenv("BOT_TOKEN", "").strip()
 ADMIN_IDS = {int(x) for x in os.getenv("ADMIN_IDS", "").replace(" ", "").split(",") if x.isdigit()}
@@ -154,6 +155,7 @@ def admin_kb():
     add_button(b, "Manage listings", "adm_products", "primary", "shop")
     add_button(b, "Manage orders", "adm_orders", "primary", "orders")
     add_button(b, "Payment settings", "adm_wallets", "primary", "payments")
+    add_button(b, "Sales analytics", "adm_stats", "primary", "orders")
     add_button(b, "Main menu", "home", "danger", "back")
     b.adjust(1)
     return b.as_markup()
@@ -252,6 +254,11 @@ async def show_cart(call):
 
 @dp.message(CommandStart())
 async def start(message):
+    parts = (message.text or "").split(maxsplit=1)
+    if len(parts) == 2 and parts[1].startswith("ref_"):
+        raw_ref = parts[1][4:]
+        if raw_ref.isdigit():
+            track_referral(db, int(raw_ref), message.from_user.id)
     await show_home(message)
 
 
@@ -325,7 +332,7 @@ async def buy(call):
 @dp.callback_query(F.data == "checkout")
 async def checkout(call):
     with db() as c:
-        rows = c.execute("""SELECT p.id,p.name,p.price FROM cart JOIN products p ON p.id=cart.product_id
+        rows = c.execute("""SELECT p.id,p.name,p.price,cart.quantity FROM cart JOIN products p ON p.id=cart.product_id
             WHERE cart.user_id=? AND p.active=1""", (call.from_user.id,)).fetchall()
     if not rows:
         return await call.answer("Your cart is empty.", show_alert=True)
@@ -334,28 +341,38 @@ async def checkout(call):
     add_button(b, "Litecoin (LTC)", "cartpay:LTC", "primary", "payments")
     add_button(b, "Back to cart", "cart", "danger", "back")
     b.adjust(1)
-    total = sum((Decimal(p["price"]) for p in rows), Decimal("0"))
-    await edit_or_answer(call, f"<b>CHECKOUT</b>\nItems: {len(rows)}\nTotal: <b>{money(total)}</b>\n\nChoose a payment method:", b.as_markup())
+    subtotal = sum((Decimal(p["price"]) * p["quantity"] for p in rows), Decimal("0"))
+    promo = promo_for_user(db, call.from_user.id)
+    discount = (subtotal * Decimal(promo["percent"]) / Decimal("100")).quantize(Decimal("0.01")) if promo else Decimal("0.00")
+    total = subtotal - discount
+    promo_line = f"\nPromo: {esc(promo['code'])} ({promo['percent']}% off)\nDiscount: {money(discount)}" if promo else "\nTo apply a discount, send /promo CODE before choosing payment."
+    await edit_or_answer(call, f"<b>CHECKOUT</b>\nItems: {sum(p['quantity'] for p in rows)}\nSubtotal: {money(subtotal)}{promo_line}\nTotal: <b>{money(total)}</b>\n\nChoose a payment method:", b.as_markup())
     await call.answer()
 
 
 async def create_order(call, pid, currency):
+    promo = promo_for_user(db, call.from_user.id)
     with db() as c:
         p = c.execute("SELECT * FROM products WHERE id=? AND active=1", (pid,)).fetchone()
         if not p:
             return await call.answer("Listing unavailable.", show_alert=True)
-        cur = c.execute("""INSERT INTO orders(user_id,username,product_id,product_name,price,currency,status,created_at)
-            VALUES(?,?,?,?,?,?,?,?)""", (call.from_user.id, call.from_user.username or "", p["id"], p["name"],
-            p["price"], currency, "pending", datetime.now(timezone.utc).isoformat()))
+        original_price = Decimal(p["price"])
+        final_price = (original_price * (Decimal("1") - Decimal(promo["percent"]) / Decimal("100"))).quantize(Decimal("0.01")) if promo else original_price
+        discount = original_price - final_price
+        cur = c.execute("""INSERT INTO orders(user_id,username,product_id,product_name,price,currency,status,created_at,original_price,discount,promo_code,quantity)
+            VALUES(?,?,?,?,?,?,?,?,?,?,?,1)""", (call.from_user.id, call.from_user.username or "", p["id"], p["name"],
+            str(final_price), currency, "pending", datetime.now(timezone.utc).isoformat(), str(original_price), str(discount), promo["code"] if promo else ""))
         oid = cur.lastrowid
         address = c.execute("SELECT value FROM settings WHERE key=?", (f"{currency}_ADDRESS",)).fetchone()
+    if promo:
+        consume_promo(db, call.from_user.id)
     wallet = address["value"] if address else ""
-    body = f"Send <b>{money(p['price'])} USD worth of {currency}</b> to:\n<code>{esc(wallet)}</code>" if wallet else "This is <b>TEST MODE</b>. No real payment address is configured."
+    body = f"Send <b>{money(final_price)} USD worth of {currency}</b> to:\n<code>{esc(wallet)}</code>" if wallet else "This is <b>TEST MODE</b>. No real payment address is configured."
     b = InlineKeyboardBuilder()
     add_button(b, "I've paid — submit for review", f"submitted:{oid}", "success", "approve")
     add_button(b, "My orders", "myorders", "primary", "orders")
     add_button(b, "Main menu", "home", "danger", "back")
-    await edit_or_answer(call, f"<b>ORDER #{oid} CREATED</b>\n{esc(p['name'])}\nAmount: {money(p['price'])}\nMethod: {currency}\n\n{body}\n\n<i>Demo only: payments are not automatically verified. Admin approval is required.</i>", b.as_markup())
+    await edit_or_answer(call, f"<b>ORDER #{oid} CREATED</b>\n{esc(p['name'])}\nAmount: {money(final_price)}" + (f"\nDiscount: {money(discount)}" if discount else "") + f"\nMethod: {currency}\n\n{body}\n\n<i>Demo only: payments are not automatically verified. Admin approval is required.</i>", b.as_markup())
     await call.answer()
 
 
@@ -369,27 +386,36 @@ async def payment(call):
 async def cart_payment(call):
     currency = call.data.split(":")[1]
     with db() as c:
-        rows = c.execute("""SELECT p.id,p.name,p.price FROM cart JOIN products p ON p.id=cart.product_id
+        rows = c.execute("""SELECT p.id,p.name,p.price,cart.quantity FROM cart JOIN products p ON p.id=cart.product_id
             WHERE cart.user_id=? AND p.active=1""", (call.from_user.id,)).fetchall()
     if not rows:
         return await call.answer("Your cart is empty.", show_alert=True)
     ids = []
+    promo = promo_for_user(db, call.from_user.id)
+    percent = Decimal(promo["percent"]) if promo else Decimal("0")
+    subtotal = sum((Decimal(p["price"]) * p["quantity"] for p in rows), Decimal("0"))
+    total = Decimal("0")
     for p in rows:
+        original_price = Decimal(p["price"]) * p["quantity"]
+        final_price = (original_price * (Decimal("1") - percent / Decimal("100"))).quantize(Decimal("0.01")) if promo else original_price
+        total += final_price
         with db() as c:
-            cur = c.execute("""INSERT INTO orders(user_id,username,product_id,product_name,price,currency,status,created_at)
-                VALUES(?,?,?,?,?,?,?,?)""", (call.from_user.id, call.from_user.username or "", p["id"], p["name"],
-                p["price"], currency, "pending", datetime.now(timezone.utc).isoformat()))
+            cur = c.execute("""INSERT INTO orders(user_id,username,product_id,product_name,price,currency,status,created_at,original_price,discount,promo_code,quantity)
+                VALUES(?,?,?,?,?,?,?,?,?,?,?,?)""", (call.from_user.id, call.from_user.username or "", p["id"], p["name"],
+                str(final_price), currency, "pending", datetime.now(timezone.utc).isoformat(), str(original_price), str(original_price-final_price), promo["code"] if promo else "", p["quantity"]))
             ids.append(cur.lastrowid)
+    if promo:
+        consume_promo(db, call.from_user.id)
     with db() as c:
         c.execute("DELETE FROM cart WHERE user_id=?", (call.from_user.id,))
         address = c.execute("SELECT value FROM settings WHERE key=?", (f"{currency}_ADDRESS",)).fetchone()
     wallet = address["value"] if address else ""
-    total = sum((Decimal(p["price"]) for p in rows), Decimal("0"))
+    discount_total = subtotal - total
     body = f"Payment address:\n<code>{esc(wallet)}</code>" if wallet else "This is <b>TEST MODE</b>. No real payment address is configured."
     b = InlineKeyboardBuilder()
     add_button(b, "Submit all orders for review", f"submitted_cart:{','.join(map(str, ids))}", "success", "approve")
     add_button(b, "My orders", "myorders", "primary", "orders")
-    await edit_or_answer(call, f"<b>{len(ids)} ORDERS CREATED</b>\nTotal: {money(total)}\nMethod: {currency}\n\n{body}\n\n<i>Demo only. Manual admin review is required.</i>", b.as_markup())
+    await edit_or_answer(call, f"<b>{len(ids)} ORDERS CREATED</b>\nItems: {sum(p['quantity'] for p in rows)}\nSubtotal: {money(subtotal)}\n" + (f"Discount: {money(discount_total)}\n" if discount_total else "") + f"Total: {money(total)}\nMethod: {currency}\n\n{body}\n\n<i>Demo only. Manual admin review is required.</i>", b.as_markup())
     await call.answer()
 
 
@@ -399,7 +425,7 @@ async def notify_admins(order, oid, user_id):
             b = InlineKeyboardBuilder()
             add_button(b, "Approve", f"approve:{oid}", "success", "approve")
             add_button(b, "Reject", f"reject:{oid}", "danger", "reject")
-            await bot.send_message(aid, f"<b>ORDER #{oid} FOR REVIEW</b>\nUser: {user_id}\nProduct: {esc(order['product_name'])}\nAmount: {money(order['price'])}\nMethod: {order['currency']}", reply_markup=b.as_markup())
+            await bot.send_message(aid, f"<b>ORDER #{oid} FOR REVIEW</b>\nUser: {user_id}\nProduct: {esc(order['product_name'])} × {order['quantity'] if 'quantity' in order.keys() else 1}\nAmount: {money(order['price'])}\nMethod: {order['currency']}", reply_markup=b.as_markup())
         except Exception:
             log.exception("Could not notify admin %s", aid)
 
@@ -411,7 +437,9 @@ async def submit_order(call, oid):
             return await call.answer("Order not found.", show_alert=True)
         if order["status"] != "pending":
             return await call.answer("This order was already submitted.", show_alert=True)
-        c.execute("UPDATE orders SET status='review' WHERE id=?", (oid,))
+        changed = c.execute("UPDATE orders SET status='review' WHERE id=? AND status='pending'", (oid,))
+        if changed.rowcount != 1:
+            return await call.answer("This order was already submitted.", show_alert=True)
     await notify_admins(order, oid, call.from_user.id)
     await call.answer("Sent to admin for review.")
     await edit_or_answer(call, f"Order #{oid} has been submitted for admin review.", back_kb())
@@ -446,7 +474,7 @@ async def my_orders(call):
         body = "You don't have any orders yet."
     else:
         body = "<b>YOUR ORDERS</b>\n" + "\n".join(
-            f"#{o['id']} · {esc(o['product_name'])} · {money(o['price'])} · {o['currency']} · <b>{o['status'].upper()}</b>" for o in rows)
+            f"#{o['id']} · {esc(o['product_name'])} × {o['quantity'] if 'quantity' in o.keys() else 1} · {money(o['price'])} · {o['currency']} · <b>{o['status'].upper()}</b>" for o in rows)
     await edit_or_answer(call, body, back_kb())
     await call.answer()
 
@@ -457,8 +485,12 @@ async def profile(call):
         count = c.execute("SELECT COUNT(*) FROM orders WHERE user_id=?", (call.from_user.id,)).fetchone()[0]
         spent = c.execute("SELECT COALESCE(SUM(CAST(price AS REAL)),0) FROM orders WHERE user_id=? AND status='approved'", (call.from_user.id,)).fetchone()[0]
     user = call.from_user
+    me = await bot.get_me()
+    referrals = referral_count(db, user.id)
+    referral_link = f"https://t.me/{me.username}?start=ref_{user.id}" if me.username else "Unavailable"
     body = (f"<b>YOUR PROFILE</b>\nName: {esc(user.full_name)}\nUsername: @{esc(user.username) if user.username else 'not set'}"
-            f"\nTelegram ID: <code>{user.id}</code>\nOrders: {count}\nApproved order value: {money(spent)}")
+            f"\nTelegram ID: <code>{user.id}</code>\nOrders: {count}\nApproved order value: {money(spent)}"
+            f"\nReferrals: {referrals}\nYour referral link: <code>{esc(referral_link)}</code>")
     await edit_or_answer(call, body, back_kb())
     await call.answer()
 
@@ -666,7 +698,7 @@ async def adm_orders(call):
     body = "<b>RECENT ORDERS</b>\n" if rows else "<b>No orders yet.</b>"
     b = InlineKeyboardBuilder()
     for o in rows:
-        body += f"\n#{o['id']} · {esc(o['product_name'])} · {money(o['price'])} · {o['currency']} · {o['status']}"
+        body += f"\n#{o['id']} · {esc(o['product_name'])} × {o['quantity'] if 'quantity' in o.keys() else 1} · {money(o['price'])} · {o['currency']} · {o['status']}"
         if o["status"] in ("pending", "review"):
             add_button(b, f"Approve #{o['id']}", f"approve:{o['id']}", "success", "approve")
             add_button(b, f"Reject #{o['id']}", f"reject:{o['id']}", "danger", "reject")
@@ -682,9 +714,14 @@ async def set_order_status(call, status):
     oid = int(call.data.split(":")[1])
     with db() as c:
         order = c.execute("SELECT * FROM orders WHERE id=?", (oid,)).fetchone()
-        if not order or order["status"] in ("approved", "rejected"):
-            return await call.answer("Order already processed or not found.", show_alert=True)
-        c.execute("UPDATE orders SET status=? WHERE id=?", (status, oid))
+        if not order:
+            return await call.answer("Order not found.", show_alert=True)
+        changed = c.execute(
+            "UPDATE orders SET status=? WHERE id=? AND status IN ('pending','review')",
+            (status, oid)
+        )
+        if changed.rowcount != 1:
+            return await call.answer("Order already processed.", show_alert=True)
     try:
         await bot.send_message(order["user_id"], f"Your order #{oid} was <b>{status.upper()}</b>.")
     except Exception:
@@ -748,6 +785,8 @@ async def main():
     if not ADMIN_IDS:
         raise RuntimeError("ADMIN_IDS is missing. Add at least one numeric Telegram user ID.")
     init_db()
+    init_extensions(db)
+    register_extensions(dp, db, is_admin, money, esc, edit_or_answer, admin_kb, bot)
     log.info("Starting UKPABLO demo shop")
     await dp.start_polling(bot)
 

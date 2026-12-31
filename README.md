@@ -6,11 +6,23 @@ An original, minimal Telegram shop prototype for the first end-to-end test.
 - Telegram inline button colors: blue (primary), green (success), and red (danger)
 - Optional Telegram Premium custom emoji icons on buttons
 - English customer menu and product catalog
-- Two sample products seeded automatically on first launch
+- Three sample products seeded automatically on first launch
 - Admin dashboard inside Telegram (`/admin`)
 - Add products, enable/disable products, and configure BTC/LTC wallet addresses
-- Customer orders and manual admin approve/reject workflow
+- Customer orders with quantity-aware cart totals and manual admin approve/reject workflow
+- Promo codes with percentage discounts and usage limits
+- Referral links with one-time referral tracking
+- Sales analytics for orders, revenue, customers, active listings, and reviews
+- Atomic order status transitions to prevent duplicate approvals
 - SQLite persistence
+
+## Promo codes and referrals
+- Admin: `/promo_add CODE PERCENT MAX_USES` (use `0` for unlimited uses)
+- Admin: `/promos` to list codes
+- Admin: `/promo_off CODE` to disable a code
+- Customer: `/promo CODE` to apply a discount to the next checkout
+- Customer referral URL and referral count are shown in Profile
+- Admin: `/stats` or Admin → Sales analytics
 
 ## Payment test mode
 BTC and LTC are selectable payment methods. If a wallet address is not configured, the bot clearly labels the order as test mode. This prototype does **not** connect to a blockchain or payment processor and does not automatically verify transactions. Every order requires manual admin review. Do not use it to claim a payment has been received.
@@ -45,3 +57,6 @@ Set the start command to `python main.py`. Attach a persistent volume and set `D
 
 ## Admin
 Send `/admin` from an ID listed in `ADMIN_IDS`. Product prices are stored in USD. Wallet addresses can be entered from Payment settings. Approval is manual.
+
+## Architecture reference
+The feature roadmap was informed by the public [AiogramShopBot](https://github.com/ilyarolf/AiogramShopBot) project. Its production stack requires PostgreSQL, Redis, FastAPI webhooks, and additional services, so this bot keeps its existing Railway-friendly polling + SQLite architecture and implements compatible features without replacing the deployment model.
