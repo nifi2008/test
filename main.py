@@ -17,6 +17,18 @@ from aiogram.utils.keyboard import InlineKeyboardBuilder
 TOKEN = os.getenv("BOT_TOKEN", "").strip()
 ADMIN_IDS = {int(x) for x in os.getenv("ADMIN_IDS", "").replace(" ", "").split(",") if x.isdigit()}
 DB_PATH = os.getenv("DB_PATH", "shop.sqlite3")
+# Set these to Telegram custom_emoji_id values to show Premium icons on buttons.
+CUSTOM_EMOJI = {
+    "shop": os.getenv("EMOJI_SHOP", "").strip() or None,
+    "orders": os.getenv("EMOJI_ORDERS", "").strip() or None,
+    "admin": os.getenv("EMOJI_ADMIN", "").strip() or None,
+    "payments": os.getenv("EMOJI_PAYMENTS", "").strip() or None,
+    "back": os.getenv("EMOJI_BACK", "").strip() or None,
+    "buy": os.getenv("EMOJI_BUY", "").strip() or None,
+    "approve": os.getenv("EMOJI_APPROVE", "").strip() or None,
+    "reject": os.getenv("EMOJI_REJECT", "").strip() or None,
+    "add": os.getenv("EMOJI_ADD", "").strip() or None,
+}
 logging.basicConfig(level=logging.INFO)
 log = logging.getLogger("test-shop")
 
@@ -62,19 +74,28 @@ def is_admin(uid: int) -> bool:
 def money(value: str) -> str:
     return f"${Decimal(value):.2f}"
 
+def add_button(builder, text: str, callback_data: str, style: str = "primary", icon: str | None = None):
+    # Telegram button styles: primary=blue, success=green, danger=red.
+    builder.button(
+        text=text,
+        callback_data=callback_data,
+        style=style,
+        icon_custom_emoji_id=CUSTOM_EMOJI.get(icon) if icon else None,
+    )
+
 def home_kb():
     b = InlineKeyboardBuilder()
-    b.button(text="🛍 Browse products", callback_data="catalog")
-    b.button(text="📦 My orders", callback_data="myorders")
+    add_button(b, "Browse products", "catalog", "success", "shop")
+    add_button(b, "My orders", "myorders", "primary", "orders")
     b.adjust(1)
     return b.as_markup()
 
 def admin_kb():
     b = InlineKeyboardBuilder()
-    b.button(text="📦 Manage products", callback_data="adm_products")
-    b.button(text="🧾 Manage orders", callback_data="adm_orders")
-    b.button(text="₿ Payment settings", callback_data="adm_wallets")
-    b.button(text="⬅️ Main menu", callback_data="home")
+    add_button(b, "Manage products", "adm_products", "primary", "shop")
+    add_button(b, "Manage orders", "adm_orders", "primary", "orders")
+    add_button(b, "Payment settings", "adm_wallets", "primary", "payments")
+    add_button(b, "Main menu", "home", "danger", "back")
     b.adjust(1)
     return b.as_markup()
 
@@ -83,8 +104,8 @@ async def show_catalog(target, edit=False):
         rows = c.execute("SELECT * FROM products WHERE active=1 ORDER BY id").fetchall()
     b = InlineKeyboardBuilder()
     for p in rows:
-        b.button(text=f"{p['name']} — {money(p['price'])}", callback_data=f"product:{p['id']}")
-    b.button(text="⬅️ Back", callback_data="home")
+        add_button(b, f"{p['name']} — {money(p['price'])}", f"product:{p['id']}", "primary", "shop")
+    add_button(b, "Back", "home", "danger", "back")
     b.adjust(1)
     text = "<b>Our products</b>\nChoose a product to continue."
     if edit:
@@ -99,8 +120,8 @@ async def show_product(call: CallbackQuery, product_id: int):
         await call.answer("Product not available.", show_alert=True)
         return
     b = InlineKeyboardBuilder()
-    b.button(text="Buy now", callback_data=f"buy:{product_id}")
-    b.button(text="⬅️ Products", callback_data="catalog")
+    add_button(b, "Buy now", f"buy:{product_id}", "success", "buy")
+    add_button(b, "Products", "catalog", "primary", "back")
     b.adjust(1)
     await call.message.edit_text(
         f"<b>{p['name']}</b>\n{p['description']}\n\nPrice: <b>{money(p['price'])}</b>",
@@ -142,9 +163,9 @@ async def buy(call: CallbackQuery):
         await call.answer("Product not available.", show_alert=True)
         return
     b = InlineKeyboardBuilder()
-    b.button(text="Bitcoin (BTC)", callback_data=f"pay:{pid}:BTC")
-    b.button(text="Litecoin (LTC)", callback_data=f"pay:{pid}:LTC")
-    b.button(text="⬅️ Back", callback_data=f"product:{pid}")
+    add_button(b, "Bitcoin (BTC)", f"pay:{pid}:BTC", "primary", "payments")
+    add_button(b, "Litecoin (LTC)", f"pay:{pid}:LTC", "primary", "payments")
+    add_button(b, "Back", f"product:{pid}", "danger", "back")
     b.adjust(1)
     await call.message.edit_text(
         f"<b>Checkout</b>\n{p['name']} — {money(p['price'])}\n\nChoose a payment method:",
@@ -171,8 +192,8 @@ async def payment(call: CallbackQuery):
     else:
         body = "This is currently in <b>TEST MODE</b>. No real payment address is configured."
     b = InlineKeyboardBuilder()
-    b.button(text="I've paid / Submit for review", callback_data=f"submitted:{oid}")
-    b.button(text="My orders", callback_data="myorders")
+    add_button(b, "I've paid / Submit for review", f"submitted:{oid}", "success", "approve")
+    add_button(b, "My orders", "myorders", "primary", "orders")
     await call.message.edit_text(
         f"<b>Order #{oid} created</b>\n{p['name']}\nAmount: {money(p['price'])}\nMethod: {currency}\n\n{body}\n\n"
         "Payment is not automatically verified. An administrator must review and approve it.",
@@ -215,7 +236,7 @@ async def my_orders(call: CallbackQuery):
             f"#{o['id']} · {o['product_name']} · {money(o['price'])} · {o['currency']} · <b>{o['status'].upper()}</b>"
             for o in rows)
     b = InlineKeyboardBuilder()
-    b.button(text="⬅️ Main menu", callback_data="home")
+    add_button(b, "Main menu", "home", "danger", "back")
     await call.message.edit_text(text, reply_markup=b.as_markup())
     await call.answer()
 
@@ -227,10 +248,9 @@ async def adm_products(call: CallbackQuery):
         rows = c.execute("SELECT * FROM products ORDER BY id").fetchall()
     b = InlineKeyboardBuilder()
     for p in rows:
-        b.button(text=f"{'🟢' if p['active'] else '⚪'} {p['name']} · {money(p['price'])}",
-                 callback_data=f"toggle:{p['id']}")
-    b.button(text="➕ Add product", callback_data="add_product")
-    b.button(text="⬅️ Admin", callback_data="admin_home")
+        add_button(b, f"{p['name']} · {money(p['price'])}", f"toggle:{p['id']}", "success" if p["active"] else "danger", "shop")
+    add_button(b, "Add product", "add_product", "success", "add")
+    add_button(b, "Admin", "admin_home", "danger", "back")
     b.adjust(1)
     await call.message.edit_text("<b>Product manager</b>\nTap a product to enable/disable it.", reply_markup=b.as_markup())
     await call.answer()
@@ -301,9 +321,9 @@ async def adm_orders(call: CallbackQuery):
     b = InlineKeyboardBuilder()
     for o in rows:
         if o["status"] in ("pending", "review"):
-            b.button(text=f"Approve #{o['id']}", callback_data=f"approve:{o['id']}")
-            b.button(text=f"Reject #{o['id']}", callback_data=f"reject:{o['id']}")
-    b.button(text="⬅️ Admin", callback_data="admin_home")
+            add_button(b, f"Approve #{o['id']}", f"approve:{o['id']}", "success", "approve")
+            add_button(b, f"Reject #{o['id']}", f"reject:{o['id']}", "danger", "reject")
+    add_button(b, "Admin", "admin_home", "danger", "back")
     b.adjust(2)
     await call.message.edit_text(text, reply_markup=b.as_markup())
     await call.answer()
@@ -341,9 +361,9 @@ async def wallets(call: CallbackQuery):
         btc = c.execute("SELECT value FROM settings WHERE key='BTC_ADDRESS'").fetchone()["value"]
         ltc = c.execute("SELECT value FROM settings WHERE key='LTC_ADDRESS'").fetchone()["value"]
     b = InlineKeyboardBuilder()
-    b.button(text="Set BTC address", callback_data="wallet:BTC")
-    b.button(text="Set LTC address", callback_data="wallet:LTC")
-    b.button(text="⬅️ Admin", callback_data="admin_home")
+    add_button(b, "Set BTC address", "wallet:BTC", "primary", "payments")
+    add_button(b, "Set LTC address", "wallet:LTC", "primary", "payments")
+    add_button(b, "Admin", "admin_home", "danger", "back")
     b.adjust(1)
     await call.message.edit_text(f"<b>Payment settings</b>\nBTC: <code>{btc or 'Not set (test mode)'}</code>\n"
                                  f"LTC: <code>{ltc or 'Not set (test mode)'}</code>", reply_markup=b.as_markup())
