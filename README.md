@@ -3,6 +3,8 @@
 An original, minimal Telegram shop prototype for the first end-to-end test.
 
 ## Features
+- Telegram inline button colors: blue (primary), green (success), and red (danger)
+- Optional Telegram Premium custom emoji icons on buttons
 - English customer menu and product catalog
 - Two sample products seeded automatically on first launch
 - Admin dashboard inside Telegram (`/admin`)
@@ -37,6 +39,7 @@ Deploy this repository as a Python service. Set these variables in Railway:
 - `BOT_TOKEN`: token from BotFather
 - `ADMIN_IDS`: comma-separated numeric Telegram user IDs, e.g. `123456789,987654321`
 - Optional `DB_PATH`: SQLite file path (default `shop.sqlite3`)
+- Optional Premium button icon IDs: `EMOJI_SHOP`, `EMOJI_ORDERS`, `EMOJI_ADMIN`, `EMOJI_PAYMENTS`, `EMOJI_BACK`, `EMOJI_BUY`, `EMOJI_APPROVE`, `EMOJI_REJECT`, `EMOJI_ADD`. Set each to a Telegram `custom_emoji_id` from your chosen emoji pack. The bot owner's Telegram Premium eligibility is required for custom emoji icons.
 
 Set the start command to `python main.py`. Attach a persistent volume and set `DB_PATH` to a path on that volume before relying on the bot for persistent orders. Never commit secrets or wallet private keys.
 
