@@ -42,6 +42,8 @@ def init_extensions(db):
             con.execute("ALTER TABLE orders ADD COLUMN discount TEXT NOT NULL DEFAULT '0'")
         if "promo_code" not in columns:
             con.execute("ALTER TABLE orders ADD COLUMN promo_code TEXT NOT NULL DEFAULT ''")
+        if "quantity" not in columns:
+            con.execute("ALTER TABLE orders ADD COLUMN quantity INTEGER NOT NULL DEFAULT 1")
 
 
 def promo_for_user(db, user_id):
